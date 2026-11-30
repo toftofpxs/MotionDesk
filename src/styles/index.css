@@ -1,0 +1,42 @@
+@import "@fontsource-variable/inter";
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --color-ink-950: #08080b;
+  --color-ink-900: #0d0d12;
+  --color-ink-850: #121219;
+  --color-ink-800: #17171f;
+  --color-ink-700: #20202b;
+  --color-ink-600: #2c2c3a;
+  --color-ink-400: #6b6b80;
+  --color-ink-300: #9a9aae;
+  --color-ink-100: #e8e8f0;
+  --color-accent-400: #9b87ff;
+  --color-accent-500: #7c5cff;
+  --color-accent-600: #6a46f5;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-ink-950);
+  color: var(--color-ink-100);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar { width: 10px; }
+::-webkit-scrollbar-thumb { background: var(--color-ink-700); border-radius: 8px; border: 3px solid transparent; background-clip: content-box; }
+
+input[type="range"] { accent-color: var(--color-accent-500); }
+
+@keyframes fade-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.animate-fade-in { animation: fade-in 220ms ease-out both; }

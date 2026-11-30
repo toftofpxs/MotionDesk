@@ -1,0 +1,10 @@
+node_modules
+dist
+src-tauri/target
+src-tauri/gen
+vendor/libmpv/*.dll
+*.log
+test-media
+src-tauri/spike.log
+tauri-dev.log
+*.tsbuildinfo

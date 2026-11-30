@@ -1,0 +1,166 @@
+//! MotionDesk — backend Rust.
+
+pub mod commands;
+pub mod database;
+pub mod downloads;
+pub mod library;
+pub mod monitors;
+pub mod performance;
+pub mod settings;
+pub mod state;
+pub mod video;
+pub mod wallpaper;
+pub mod windows;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+use tauri::{App, Emitter, Manager, RunEvent};
+
+use crate::database::Database;
+use crate::state::AppState;
+use crate::wallpaper::{Command, EngineEvent, Target, WallpaperEngine};
+
+pub const EVENT_ENGINE_STATE: &str = "engine://state";
+pub const EVENT_ENGINE_ERROR: &str = "engine://error";
+
+fn open_state(app: &App) -> Result<AppState, Box<dyn std::error::Error>> {
+    let data_dir = app.path().app_data_dir()?;
+    let thumbnails_dir = data_dir.join("thumbnails");
+    std::fs::create_dir_all(&thumbnails_dir)?;
+    let db_path = data_dir.join("motiondesk.db");
+    let (db, startup_warning) = match Database::open(&db_path) {
+        Ok(db) => (db, None),
+        Err(e) => {
+            // Jamais d'écrasement : la base existante reste intacte sur le disque.
+            log::error!("base de données inutilisable ({}) : {e}", db_path.display());
+            let w = format!("{e}. Une base temporaire est utilisée ; le fichier d'origine n'a pas été modifié.");
+            (Database::in_memory()?, Some(w))
+        }
+    };
+    let s = settings::load(&db);
+    let assignments = settings::load_assignments(&db);
+    Ok(AppState {
+        db,
+        settings: Mutex::new(s),
+        assignments: Mutex::new(assignments),
+        data_dir,
+        thumbnails_dir,
+        startup_warning,
+    })
+}
+
+pub fn run() {
+    let app = tauri::Builder::default()
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .clear_targets()
+                .level(log::LevelFilter::Info)
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                    file_name: Some("motiondesk".into()),
+                }))
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
+                .max_file_size(2_000_000)
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            // libmpv : d'abord dans les ressources de l'installation, puis à côté de l'exécutable.
+            if let Ok(res) = app.path().resource_dir() {
+                video::ffi::set_search_dirs(vec![res.clone(), res.join("libmpv")]);
+            }
+            match video::ffi::lib() {
+                Ok(l) => log::info!(
+                    "libmpv chargée : {} (API {}.{})",
+                    l.path.display(),
+                    l.api_version >> 16,
+                    l.api_version & 0xffff
+                ),
+                Err(e) => log::error!("libmpv indisponible : {e}"),
+            }
+
+            let state = open_state(app)?;
+
+            // Aperçus : uniquement le dossier des miniatures et les fichiers de la bibliothèque.
+            let scope = app.asset_protocol_scope();
+            scope.allow_directory(&state.thumbnails_dir, false)?;
+            for v in state.db.list_videos().unwrap_or_default() {
+                let _ = scope.allow_file(&v.path);
+            }
+
+            let handle = app.handle().clone();
+            let emit: wallpaper::Emit = Arc::new(move |ev: EngineEvent| {
+                let res = match &ev {
+                    EngineEvent::State(s) => handle.emit(EVENT_ENGINE_STATE, s),
+                    EngineEvent::Error { .. } => handle.emit(EVENT_ENGINE_ERROR, &ev),
+                };
+                if let Err(e) = res {
+                    log::warn!("émission d'événement impossible : {e}");
+                }
+            });
+            let (opts, restore) = {
+                let s = state.settings.lock();
+                (s.startup_player_options(), s.restore_last_wallpaper)
+            };
+            let engine = WallpaperEngine::start(opts, emit)?;
+
+            if restore {
+                for (monitor, path) in state.assignments.lock().iter() {
+                    if Path::new(path).is_file() {
+                        log::info!("restauration du fond {path} sur {monitor}");
+                        let _ = engine.send(Command::Apply { target: Target::Monitor(monitor.clone()), path: path.into() });
+                    }
+                }
+            }
+            app.manage(state);
+            app.manage(engine);
+            let downloads = commands::downloads::create_manager(app.handle())?;
+            app.manage(downloads);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::engine::engine_state,
+            commands::engine::list_monitors,
+            commands::engine::apply_video,
+            commands::engine::clear_wallpaper,
+            commands::engine::set_paused,
+            commands::engine::set_muted,
+            commands::engine::set_volume,
+            commands::engine::set_fit,
+            commands::engine::set_hwdec,
+            commands::engine::set_fps_limit,
+            commands::engine::set_quality,
+            commands::engine::set_suspended,
+            commands::library::list_videos,
+            commands::library::import_videos,
+            commands::library::set_favorite,
+            commands::library::rename_video,
+            commands::library::remove_video,
+            commands::settings::get_settings,
+            commands::settings::update_settings,
+            commands::settings::reset_settings,
+            commands::settings::app_info,
+            commands::downloads::inspect_url,
+            commands::downloads::start_download,
+            commands::downloads::cancel_download,
+            commands::downloads::list_downloads,
+            commands::downloads::clear_downloads,
+        ])
+        .build(tauri::generate_context!())
+        .expect("erreur lors de la construction de MotionDesk");
+
+    app.run(|app, event| {
+        if let RunEvent::Exit = event {
+            // Téléchargements en cours : annulés, fichiers partiels supprimés par leurs tâches.
+            if let Some(d) = app.try_state::<std::sync::Arc<downloads::DownloadManager>>() {
+                d.cancel_all();
+            }
+            // Restaure le bureau : lecteurs et fenêtres détruits, fond statique redessiné.
+            if let Some(engine) = app.try_state::<WallpaperEngine>() {
+                engine.shutdown();
+            }
+            log::info!("MotionDesk fermé proprement");
+        }
+    });
+}
