@@ -1,29 +1,40 @@
 //! Gestionnaire de téléchargements de vidéos depuis une URL.
 //!
 //! # Fournisseurs
-//! Seul le téléchargement HTTP(S) **direct** d'un fichier vidéo est implémenté ([`Provider::DirectHttp`]).
-//! L'architecture prévoit d'autres fournisseurs (par exemple un module externe de type yt-dlp)
-//! qui transformeraient une URL de page en URL de fichier direct, **dans le respect des
-//! conditions d'utilisation des services et des droits sur les contenus**. Un tel fournisseur
-//! devrait : être lancé comme processus séparé avec un tableau d'arguments (jamais via un
-//! interpréteur de commandes), recevoir une URL déjà validée par [`net::validate_url`], et
-//! remettre ensuite le flux au même pipeline (limite de taille, vérification libmpv, import).
+//! * [`Provider::DirectHttp`] : lien direct vers un fichier vidéo (client HTTP filtrant maison).
+//! * [`Provider::Media`] : page d'une plateforme vidéo (YouTube, Vimeo…) via yt-dlp, voir [`media`].
+//!   yt-dlp est lancé comme processus séparé avec un tableau d'arguments (jamais via un
+//!   interpréteur de commandes), reçoit une URL déjà validée par [`net::validate_url`], et le
+//!   fichier obtenu suit le même pipeline (limite de taille, vérification libmpv, import).
+//!   À utiliser **dans le respect des conditions d'utilisation des services et des droits sur
+//!   les contenus**.
+//!
 //! Le contenu téléchargé n'est jamais exécuté : il est seulement analysé et lu par libmpv.
 
 pub mod http;
 mod manager;
+pub mod media;
 pub mod net;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub use http::{ResourceKind, UrlInfo};
-pub use manager::{DownloadConfig, DownloadManager, DownloadSink, ImportFn};
+pub use manager::{Analysis, DownloadConfig, DownloadManager, DownloadSink, ImportFn, MediaContext};
 pub use net::NetPolicy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Provider {
     DirectHttp,
+    Media,
+}
+
+/// Choix fait pour un téléchargement via une plateforme (conservé pour « Réessayer »).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MediaChoice {
+    pub format_id: String,
+    pub with_audio: bool,
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -49,6 +60,9 @@ pub enum DownloadError {
     Busy(usize),
     #[error("téléchargement introuvable")]
     NotFound,
+    /// Erreur rapportée par yt-dlp (message déjà rendu lisible).
+    #[error("{0}")]
+    Media(String),
 }
 
 impl DownloadError {
@@ -74,6 +88,8 @@ impl DownloadError {
 #[serde(rename_all = "camelCase")]
 pub enum DownloadStatus {
     Downloading,
+    /// Assemblage image + son par ffmpeg (plateformes vidéo).
+    Processing,
     /// Vérification par libmpv, miniature et ajout à la bibliothèque.
     Importing,
     Completed,
@@ -83,7 +99,12 @@ pub enum DownloadStatus {
 
 impl DownloadStatus {
     pub fn is_active(self) -> bool {
-        matches!(self, DownloadStatus::Downloading | DownloadStatus::Importing)
+        matches!(self, DownloadStatus::Downloading | DownloadStatus::Processing | DownloadStatus::Importing)
+    }
+
+    /// Étapes pendant lesquelles l'annulation est possible.
+    pub fn is_cancellable(self) -> bool {
+        matches!(self, DownloadStatus::Downloading | DownloadStatus::Processing)
     }
 }
 
@@ -107,6 +128,11 @@ pub struct DownloadJob {
     pub resumes: u32,
     pub library_id: Option<i64>,
     pub created_at: i64,
+    /// Titre de la vidéo (plateformes) ; `None` pour un lien direct.
+    pub title: Option<String>,
+    /// Qualité choisie, lisible (« 2160p60 · VP9 · avec son »).
+    pub quality: Option<String>,
+    pub media: Option<MediaChoice>,
 }
 
 #[derive(Debug, Clone, Serialize)]

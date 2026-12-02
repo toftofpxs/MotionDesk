@@ -8,18 +8,69 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use parking_lot::Mutex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
 
+use crate::clock::ClockSettings;
+use crate::monitors::MonitorInfo;
 use crate::video::player::{FitMode, PlayerOptions, Quality};
+use crate::windows::activity::Cover;
+use crate::windows::taskbar::TaskbarMode;
 
 pub use host::Emit;
 
 #[derive(Debug, Clone)]
 pub enum Target {
+    /// Chaque écran reçoit son propre lecteur.
     All,
     Monitor(String),
+    /// Un seul lecteur étendu sur l'ensemble des écrans.
+    Span,
+}
+
+/// Règles de suspension automatique (préférences utilisateur).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct AutoPolicy {
+    /// Pause d'un écran masqué par une application en plein écran.
+    pub pause_on_fullscreen: bool,
+    /// Pause d'un écran masqué par une fenêtre agrandie (bureau non visible).
+    pub pause_when_maximized: bool,
+    /// Suspension complète quand un jeu est au premier plan.
+    pub suspend_on_game: bool,
+    pub suspend_on_lock: bool,
+    pub suspend_on_battery: bool,
+    /// Exécutables supplémentaires à traiter comme des jeux (ex. `javaw.exe`).
+    pub game_processes: Vec<String>,
+}
+
+impl Default for AutoPolicy {
+    fn default() -> Self {
+        Self {
+            pause_on_fullscreen: true,
+            pause_when_maximized: true,
+            suspend_on_game: true,
+            suspend_on_lock: true,
+            suspend_on_battery: false,
+            game_processes: Vec::new(),
+        }
+    }
+}
+
+impl AutoPolicy {
+    /// Le bureau doit-il être surveillé (hooks d'événements) ?
+    pub fn needs_watch(&self) -> bool {
+        self.pause_on_fullscreen || self.pause_when_maximized || self.suspend_on_game
+    }
+
+    /// Ce type de masquage met-il l'écran en pause ?
+    pub fn pauses_for(&self, c: Cover) -> bool {
+        match c {
+            Cover::Fullscreen => self.pause_on_fullscreen || self.pause_when_maximized,
+            Cover::Maximized => self.pause_when_maximized,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -33,6 +84,13 @@ pub enum Command {
     SetHwdec(bool),
     SetFpsLimit(Option<u32>),
     SetQuality(Quality),
+    SetAutoPolicy(AutoPolicy),
+    /// Horloge dessinée sur le fond (surcouche mpv).
+    SetClock(ClockSettings),
+    /// Recrée les lecteurs pour qu'ils chargent les polices nouvellement importées.
+    ReloadFonts,
+    /// Barre des tâches : normale, masquée automatiquement ou transparente.
+    SetTaskbar(TaskbarMode),
     /// Suspension réelle : lecteurs détruits, ressources libérées, position mémorisée.
     Suspend(SuspendReason),
     Resume(SuspendReason),
@@ -51,11 +109,9 @@ pub enum SuspendReason {
     Locked,
     /// Mise en veille du PC.
     Sleep,
-    /// Jeu détecté (phase 5).
+    /// Jeu au premier plan.
     Game,
-    /// Application en plein écran (phase 5).
-    Fullscreen,
-    /// Fonctionnement sur batterie (phase 5).
+    /// Fonctionnement sur batterie (selon les préférences).
     Battery,
 }
 
@@ -87,7 +143,16 @@ pub struct ScreenState {
     pub position: Option<f64>,
     pub duration: Option<f64>,
     pub paused: bool,
+    /// En pause automatique : écran masqué par une fenêtre.
+    pub auto_paused: bool,
     pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoveredMonitor {
+    pub monitor_id: String,
+    pub cover: Cover,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -104,6 +169,16 @@ pub struct EngineSnapshot {
     pub suspend_reasons: Vec<SuspendReason>,
     pub last_error: Option<String>,
     pub screens: Vec<ScreenState>,
+    pub monitors: Vec<MonitorInfo>,
+    /// Le mode étendu (un seul lecteur sur tous les écrans) est actif.
+    pub span: bool,
+    pub covered: Vec<CoveredMonitor>,
+    /// Jeu détecté au premier plan.
+    pub game: Option<String>,
+    pub on_battery: bool,
+    pub auto: AutoPolicy,
+    /// Surveillance du bureau active.
+    pub watching: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

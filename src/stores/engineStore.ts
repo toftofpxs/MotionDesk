@@ -16,7 +16,8 @@ export const useEngineStore = create<EngineStore>((set) => ({
   snapshot: null,
   monitors: [],
   init: async () => {
-    const offState = await engineService.onState((snapshot) => set({ snapshot }));
+    // La liste des écrans suit l'état du moteur (mise à jour au branchement / débranchement).
+    const offState = await engineService.onState((snapshot) => set({ snapshot, monitors: snapshot.monitors }));
     const offError = await engineService.onError((e) => toast.error(e.message));
     const [snapshot, monitors] = await Promise.all([engineService.state(), engineService.monitors()]);
     set({ snapshot, monitors });

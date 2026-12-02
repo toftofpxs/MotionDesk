@@ -1,7 +1,7 @@
 // Accès IPC au moteur de fond d'écran. Seul point de contact avec `invoke`.
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { EngineErrorEvent, EngineSnapshot, FitMode, FpsLimit, MonitorInfo, Quality } from "../types/engine";
+import type { EngineErrorEvent, EngineSnapshot, FitMode, FpsLimit, MonitorInfo, PerfSample, Quality } from "../types/engine";
 
 export const engineService = {
   state: () => invoke<EngineSnapshot>("engine_state"),
@@ -16,6 +16,7 @@ export const engineService = {
   setFpsLimit: (limit: FpsLimit) => invoke<void>("set_fps_limit", { limit }),
   setQuality: (quality: Quality) => invoke<void>("set_quality", { quality }),
   setSuspended: (suspended: boolean) => invoke<void>("set_suspended", { suspended }),
+  performanceSample: () => invoke<PerfSample>("performance_sample"),
 
   onState: (cb: (s: EngineSnapshot) => void): Promise<UnlistenFn> =>
     listen<EngineSnapshot>("engine://state", (e) => cb(e.payload)),

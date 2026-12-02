@@ -6,7 +6,8 @@ import { useAppInit } from "./hooks/useAppInit";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { HomePage } from "./pages/HomePage";
 import { LibraryPage } from "./pages/LibraryPage";
-import { PlannedPage } from "./pages/PlannedPage";
+import { PersonalizePage } from "./pages/PersonalizePage";
+import { PerformancePage } from "./pages/PerformancePage";
 import { SettingsPage } from "./pages/SettingsPage";
 
 export default function App() {
@@ -20,10 +21,9 @@ export default function App() {
         <main className="min-w-0 flex-1 overflow-y-auto">
           {page === "home" && <HomePage onNavigate={setPage} />}
           {page === "library" && <LibraryPage />}
+          {page === "personalize" && <PersonalizePage />}
           {page === "downloads" && <DownloadsPage onOpenLibrary={() => setPage("library")} />}
-          {page === "performance" && (
-            <PlannedPage title="Performances" phase={5} description="CPU, RAM, GPU, FPS et décodeur mesurés en temps réel." />
-          )}
+          {page === "performance" && <PerformancePage />}
           {page === "settings" && <SettingsPage />}
         </main>
       </div>

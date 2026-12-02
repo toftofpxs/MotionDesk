@@ -13,7 +13,8 @@ import { fileUrl } from "../services/library";
 import { useEngineStore } from "../stores/engineStore";
 import { useLibraryStore } from "../stores/libraryStore";
 import { toast } from "../stores/toastStore";
-import { VIDEO_EXTENSIONS, type FitMode, type ScreenState, type SuspendReason } from "../types/engine";
+import { COVER_LABEL, REASON_LABEL, monitorLabel } from "../lib/labels";
+import { VIDEO_EXTENSIONS, type Cover, type FitMode, type ScreenState } from "../types/engine";
 import type { LibraryItem } from "../types/library";
 
 const FIT_OPTIONS: { value: FitMode; label: string }[] = [
@@ -22,14 +23,6 @@ const FIT_OPTIONS: { value: FitMode; label: string }[] = [
   { value: "stretch", label: "Étirer" },
 ];
 
-const REASON_LABEL: Record<SuspendReason, string> = {
-  manual: "suspension manuelle",
-  locked: "session verrouillée",
-  sleep: "mise en veille",
-  game: "jeu détecté",
-  fullscreen: "application en plein écran",
-  battery: "fonctionnement sur batterie",
-};
 
 const fmtFps = (f: number | null) => (f === null ? "Non disponible" : `${Math.round(f)} i/s`);
 
@@ -100,14 +93,23 @@ export function HomePage({ onNavigate }: { onNavigate: (p: PageId) => void }) {
       </header>
 
       {active ? (
-        screens.map((s) => <ActiveScreen key={s.monitorId} screen={s} item={byPath.get(s.path.toLowerCase())} />)
+        screens.map((s) => (
+          <ActiveScreen
+            key={s.monitorId}
+            screen={s}
+            item={byPath.get(s.path.toLowerCase())}
+            label={monitorLabel(snapshot?.monitors ?? [], s.monitorId)}
+            cover={snapshot?.covered.find((c) => c.monitorId === s.monitorId)?.cover}
+          />
+        ))
       ) : suspended ? (
         <Card className="flex items-center gap-4 bg-sky-500/5">
           <Moon className="shrink-0 text-sky-300" />
           <div className="flex-1 text-sm">
             <div className="font-medium">Lecture suspendue — aucun décodage en cours</div>
             <div className="mt-0.5 text-xs text-ink-300">
-              Motif : {snapshot?.suspendReasons.map((r) => REASON_LABEL[r]).join(", ")}. Le fond Windows statique est affiché ;
+              Motif : {snapshot?.suspendReasons.map((r) => REASON_LABEL[r]).join(", ")}
+              {snapshot?.game ? ` (${snapshot.game})` : ""}. Le fond Windows statique est affiché ;
               la vidéo reprendra à la même position.
             </div>
           </div>
@@ -208,7 +210,17 @@ export function HomePage({ onNavigate }: { onNavigate: (p: PageId) => void }) {
   );
 }
 
-function ActiveScreen({ screen: s, item }: { screen: ScreenState; item: LibraryItem | undefined }) {
+function ActiveScreen({
+  screen: s,
+  item,
+  label,
+  cover,
+}: {
+  screen: ScreenState;
+  item: LibraryItem | undefined;
+  label: string;
+  cover: Cover | undefined;
+}) {
   // Aperçu animé uniquement au survol : pas de second décodage permanent pendant que mpv joue.
   const [hover, setHover] = useState(false);
   const [unsupported, setUnsupported] = useState(false);
@@ -257,7 +269,17 @@ function ActiveScreen({ screen: s, item }: { screen: ScreenState; item: LibraryI
           <dd>{s.decoder ? `matériel (${s.decoder})` : "logiciel"}</dd>
           <dd>{formatDuration(s.duration)}</dd>
         </dl>
-        <div className="text-xs text-ink-400">Écran {s.monitorId.replace("\\\\.\\", "")}</div>
+        <div className="flex items-center justify-between gap-3 text-xs text-ink-400">
+          <span className="truncate">{label}</span>
+          {s.autoPaused && (
+            <span
+              className="shrink-0 rounded-md bg-sky-500/10 px-2 py-0.5 text-sky-300"
+              title="Le décodage reprend dès que le bureau redevient visible"
+            >
+              En pause : {cover ? COVER_LABEL[cover] : "bureau masqué"}
+            </span>
+          )}
+        </div>
       </div>
     </Card>
   );

@@ -27,4 +27,4 @@ export const useDownloadsStore = create<DownloadsStore>((set, get) => ({
 }));
 
 export const activeDownloads = (jobs: DownloadJob[]) =>
-  jobs.filter((j) => j.status === "downloading" || j.status === "importing").length;
+  jobs.filter((j) => j.status === "downloading" || j.status === "processing" || j.status === "importing").length;

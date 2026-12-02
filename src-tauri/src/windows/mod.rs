@@ -1,6 +1,8 @@
 //! Intégration Win32 : couche de bureau et fenêtres natives de rendu.
+pub mod activity;
 pub mod desktop;
 pub mod render_window;
+pub mod taskbar;
 
 /// Active la prise en charge DPI par écran (v2) pour obtenir des coordonnées physiques.
 /// Tauri le fait déjà via son manifeste ; utile pour les outils de test autonomes.

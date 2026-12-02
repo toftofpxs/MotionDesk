@@ -57,6 +57,51 @@ métadonnées (propriétés mpv) passent par le même moteur — pas de binaire 
 * Une base illisible ou plus récente n'est jamais écrasée : l'application démarre sur une base
   temporaire et l'indique.
 
+## Suspension automatique et multi-écrans (phase 5)
+
+* `windows/activity.rs` : hooks WinEvent hors processus (premier plan, réduction, affichage/masquage,
+  fin de déplacement, changement de position, masquage DWM), installés **seulement** quand un fond est
+  affecté. Chaque rafale réarme un minuteur de 200 ms ; une seule analyse (`EnumWindows`) suit.
+  Fenêtres ignorées : invisibles, réduites, masquées par DWM (autres bureaux virtuels), transparentes
+  aux clics (surcouches), fenêtres outils, coquille Windows.
+* Deux niveaux : **pause** d'un écran masqué (plein écran ou fenêtre agrandie : mpv ne décode plus,
+  reprise immédiate) ; **suspension** (jeu, verrouillage, veille, batterie, manuelle : lecteurs détruits).
+* Jeu : `SHQueryUserNotificationState` (plein écran D3D exclusif), dossier d'un magasin de jeux
+  (Steam, Epic, GOG, Xbox…, lanceurs exclus), ou liste d'exécutables de l'utilisateur.
+* Écrans : identifiant stable = chemin d'interface du moniteur ; anciennes clés GDI migrées.
+  Mode étendu : un seul lecteur sur le rectangle englobant tous les écrans.
+* `performance/` : CPU/RAM du processus et du système, GPU via PDH (`GPU Engine`, `GPU Process Memory`,
+  agrégation identique au Gestionnaire des tâches). Échantillonné uniquement page Performances ouverte.
+
+## Personnalisation (clock/, lockscreen/, commands/personalize.rs)
+
+* **Horloge** : aucune fenêtre ajoutée. Le texte (jour, heure, date) est une surcouche OSD de chaque
+  lecteur mpv (`osd-overlay`, format `ass-events`), donc dans la couche du fond, sous les icônes.
+  `clock::ass_event` construit l'événement ASS (police `\fn`, espacement `\fsp`, couleur, opacité,
+  ombre, ancrage `\an` + `\pos`) ; tailles et marges en % de l'écran. Minuteur de 1 s sur le thread
+  hôte, armé seulement si l'horloge est active et qu'un lecteur tourne ; le texte n'est renvoyé à mpv
+  que s'il change. En mode étendu, un événement par écran physique. Polices : celles du système
+  (DirectWrite) + `<données>/fonts` (import .ttf/.otf, table `name` lue avec contrôle des bornes),
+  transmis via `osd-fonts-dir` ; un import recrée les lecteurs. Limite : libass ne reconnaît pas les
+  instances nommées des polices variables (« Bahnschrift Light ») → famille principale.
+* **Icônes du bureau** : même commande que le menu contextuel du bureau (`WM_COMMAND 0x7402` à
+  `SHELLDLL_DefView`), état lu par `SHGetSetSettings(SSF_HIDEICONS)`. Réaffichées à la fermeture si
+  c'est MotionDesk qui les a masquées.
+* **Barre des tâches** (`windows/taskbar.rs`, appliquée par le thread hôte) : *Masquée* =
+  `SHAppBarMessage(ABM_SETSTATE, ABS_AUTOHIDE)` (réglage officiel, désactivé à la fermeture si
+  MotionDesk l'a activé) ; *Transparente* = accent DWM non documenté
+  (`SetWindowCompositionAttribute`, `ACCENT_ENABLE_TRANSPARENTGRADIENT`) sur `Shell_TrayWnd` /
+  `Shell_SecondaryTrayWnd`, réappliqué au contrôle de santé (2 s), aux rafales d'activité et au
+  redémarrage d'Explorer. Expérimental : sur les Windows 11 récents la barre XAML peut dessiner son
+  propre fond (TranslucentTB injecte alors du code dans Explorer, ce que MotionDesk ne fait pas).
+* **Écran de verrouillage** : Windows n'accepte qu'une image fixe. L'image courante de la vidéo de
+  l'écran principal (ou du mode étendu) est extraite en pleine définition (`probe::extract_frame`,
+  mpv `vo=image`) puis appliquée via WinRT `LockScreen.SetImageFileAsync`, à l'activation et après
+  chaque nouveau fond. L'image d'origine est sauvegardée (`<données>/lockscreen/original.jpg`) à la
+  première activation et rétablie à la désactivation (« Windows à la une » doit être réactivé à la
+  main dans les Paramètres).
+* Outil de vérification sans effet sur le système : `cargo run --example clock_spike -- <vidéo> <dossier>`.
+
 ## Téléchargements (downloads/)
 
 * `net.rs` : validation d'URL (http/https, pas d'identifiants, pas d'hôte local), classification
@@ -68,8 +113,30 @@ métadonnées (propriétés mpv) passent par le même moteur — pas de binaire 
 * `manager.rs` : fichier partiel dans `.motiondesk-partial`, reprise Range (3 fois max), limite de
   taille annoncée et effective, annulation, nom final sûr et unique, vérification libmpv puis import.
   Un fichier illisible est supprimé. Rien n'est jamais exécuté.
-* Fournisseurs : seul le HTTP direct est implémenté ; l'ajout d'un fournisseur externe (type yt-dlp)
-  est décrit dans `downloads/mod.rs` (processus séparé, arguments en tableau, même pipeline de contrôle).
+* `analyze_url` : inspection HTTP d'abord ; si la réponse est une page web (ou si le serveur refuse le
+  client), analyse par yt-dlp. Une adresse locale ou privée n'est jamais transmise à yt-dlp.
+
+## Plateformes vidéo (downloads/media/)
+
+* Outils livrés dans l'installation (`<ressources>/tools`, récupérés par `scripts/fetch-tools.ps1` avec
+  vérification SHA-256) : **yt-dlp** (extraction), **Deno** (moteur JavaScript exigé par yt-dlp pour
+  YouTube depuis 2025.11), **ffmpeg** (assemblage image + son, utilisé seulement si « Inclure le son »).
+* Mise à jour : `yt-dlp -U` sur une copie dans `<données>/tools` (prioritaire dès qu'elle existe) ;
+  le dossier d'installation n'est jamais modifié. Cache de yt-dlp dans `<données>/tools/cache`.
+* Appel : processus direct, sans console, arguments en tableau, URL après `--`, `--ignore-config`,
+  `--no-plugin-dirs`, uniquement le Deno livré (`--no-js-runtimes --js-runtimes deno:<chemin>`).
+  Chaque processus est rattaché à un *job object* Windows (`KILL_ON_JOB_CLOSE`) : l'annulation arrête
+  aussi ffmpeg et Deno.
+* Analyse (`-J`) : variantes dédoublonnées par (codec, définition, i/s, HDR, son), HTTP progressif
+  préféré au HLS, pistes audio « DRC » écartées. Recommandation par définition : SDR, puis codec
+  **décodé par le GPU** (profils D3D11 lus par `video/hwdecode.rs`), AV1 > VP9 > HEVC > H.264 si
+  matériel, H.264 d'abord sinon. YouTube plafonne à 60 i/s ; au-delà de 1080p : VP9 ou AV1 seulement.
+* Téléchargement dans `.motiondesk-partial/media-<id>-<horodatage>/`, progression par flux
+  (`--progress-template`, stdout), étapes de post-traitement sur stderr (statut `processing`),
+  `--max-filesize` + contrôle de la somme reçue, puis même import que le HTTP direct.
+  Conteneur : mp4 (H.264 + AAC), webm (VP9/AV1 + Opus), sinon mkv.
+* Limite connue : le filtrage DNS anti-rebinding ne s'applique pas au trafic de yt-dlp (seule l'URL
+  saisie est validée).
 * Le proxy système n'est pas utilisé (il contournerait le filtrage DNS) : limitation connue.
 
 ## Aperçus dans l'interface
@@ -91,11 +158,12 @@ src-tauri/src/
   monitors/     énumération des écrans
   library/      import, copie, miniatures, Corbeille
   state.rs      état partagé (base, préférences, dernier fond par écran)
-  downloads/    gestionnaire de téléchargements (phase 4)
+  downloads/    gestionnaire de téléchargements (phase 4) ; media/ = yt-dlp
   performance/  mesures CPU/RAM (GPU en phase 5)
   database/     SQLite : migrations versionnées, sauvegarde *.bak-vN avant migration
   settings/     préférences JSON tolérantes aux versions (serde default)
 vendor/libmpv/  libmpv-2.dll (non versionnée, voir scripts/fetch-libmpv.ps1)
+vendor/tools/   yt-dlp.exe, deno.exe, ffmpeg.exe (non versionnés, voir scripts/fetch-tools.ps1)
 ```
 
 ## Dépendances
@@ -107,6 +175,9 @@ vendor/libmpv/  libmpv-2.dll (non versionnée, voir scripts/fetch-libmpv.ps1)
 | libloading | chargement dynamique de libmpv | ISC |
 | libmpv (build shinchiro) | lecture/décodage, FFmpeg intégré | **GPLv2+** (build avec composants GPL) |
 | rusqlite (bundled) | persistance | MIT |
+| yt-dlp | extraction des vidéos des plateformes | Unlicense (domaine public) |
+| Deno | moteur JavaScript pour yt-dlp | MIT |
+| ffmpeg (build yt-dlp/FFmpeg-Builds, gpl) | assemblage image + son | **GPLv3** |
 | React, Vite, Tailwind, Lucide | interface | MIT / ISC |
 
 > ⚠️ Licence : la build shinchiro de libmpv est compilée en GPL. Distribuer MotionDesk

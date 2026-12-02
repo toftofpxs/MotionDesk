@@ -84,8 +84,30 @@ impl Core {
     }
 }
 
+/// Image JPEG à extraire : position et largeur maximale.
+struct FrameSpec<'a> {
+    dest: &'a Path,
+    /// Valeur de l'option `start` de mpv (`10%`, `12.5`…).
+    start: String,
+    max_width: Option<u32>,
+    quality: u8,
+}
+
 /// Analyse `path`. Si `thumbnail` est fourni, y écrit une miniature JPEG.
 pub fn probe(path: &Path, thumbnail: Option<&Path>) -> Result<MediaInfo, String> {
+    run(path, thumbnail.map(|dest| FrameSpec { dest, start: "10%".into(), max_width: Some(THUMB_WIDTH), quality: 82 }))
+}
+
+/// Extrait une image en pleine définition à `at` secondes (10 % de la durée par défaut).
+pub fn extract_frame(path: &Path, at: Option<f64>, dest: &Path) -> Result<MediaInfo, String> {
+    let start = match at {
+        Some(t) if t.is_finite() && t > 0.0 => format!("{t:.3}"),
+        _ => "10%".into(),
+    };
+    run(path, Some(FrameSpec { dest, start, max_width: None, quality: 95 }))
+}
+
+fn run(path: &Path, thumbnail: Option<FrameSpec<'_>>) -> Result<MediaInfo, String> {
     let lib = ffi::lib()?;
     let src = path.to_str().ok_or("chemin non UTF-8")?;
     // SAFETY: appel FFI sans précondition.
@@ -95,7 +117,7 @@ pub fn probe(path: &Path, thumbnail: Option<&Path>) -> Result<MediaInfo, String>
     }
     let core = Core { lib, h };
 
-    let tmp = thumbnail.map(|_| std::env::temp_dir().join(format!("motiondesk-thumb-{}-{}", std::process::id(), unique())));
+    let tmp = thumbnail.as_ref().map(|_| std::env::temp_dir().join(format!("motiondesk-thumb-{}-{}", std::process::id(), unique())));
     if let Some(t) = &tmp {
         std::fs::create_dir_all(t).map_err(|e| format!("dossier temporaire : {e}"))?;
     }
@@ -115,18 +137,20 @@ pub fn probe(path: &Path, thumbnail: Option<&Path>) -> Result<MediaInfo, String>
         ] {
             core.opt(k, v)?;
         }
-        match &tmp {
-            Some(dir) => {
+        match (&tmp, &thumbnail) {
+            (Some(dir), Some(spec)) => {
                 core.opt("vo", "image")?;
                 core.opt("vo-image-format", "jpg")?;
-                core.opt("vo-image-jpeg-quality", "82")?;
+                core.opt("vo-image-jpeg-quality", &spec.quality.to_string())?;
                 core.opt("vo-image-outdir", dir.to_str().ok_or("chemin temporaire non UTF-8")?)?;
                 core.opt("frames", "1")?;
-                core.opt("start", "10%")?;
-                core.opt("vf", &format!("lavfi=[scale=w='min({THUMB_WIDTH},iw)':h=-2]"))?;
+                core.opt("start", &spec.start)?;
+                if let Some(w) = spec.max_width {
+                    core.opt("vf", &format!("lavfi=[scale=w='min({w},iw)':h=-2]"))?;
+                }
                 core.opt("pause", "no")?;
             }
-            None => {
+            _ => {
                 // Métadonnées seules : rien n'est décodé, on s'arrête après le chargement.
                 core.opt("vo", "null")?;
                 core.opt("pause", "yes")?;
@@ -185,7 +209,7 @@ pub fn probe(path: &Path, thumbnail: Option<&Path>) -> Result<MediaInfo, String>
             }
         }
         let info = info.ok_or("format non reconnu")?;
-        if let (Some(dir), Some(dest)) = (&tmp, thumbnail) {
+        if let (Some(dir), Some(dest)) = (&tmp, thumbnail.as_ref().map(|s| s.dest)) {
             let jpg = std::fs::read_dir(dir)
                 .map_err(|e| e.to_string())?
                 .filter_map(|e| e.ok().map(|e| e.path()))

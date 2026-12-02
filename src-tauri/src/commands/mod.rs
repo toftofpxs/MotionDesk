@@ -3,6 +3,7 @@
 pub mod downloads;
 pub mod engine;
 pub mod library;
+pub mod personalize;
 pub mod settings;
 
 use serde::Serialize;

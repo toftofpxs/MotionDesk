@@ -12,7 +12,7 @@ use windows::core::{w, BOOL, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowExW, FindWindowW, GetWindowRect, IsWindow, SendMessageTimeoutW, SystemParametersInfoW,
-    SMTO_NORMAL, SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    SMTO_NORMAL, SPI_GETDESKWALLPAPER, SPI_SETDESKWALLPAPER, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WM_COMMAND,
 };
 
 /// Message privé d'Explorer qui provoque la création du `WorkerW` de fond d'écran.
@@ -132,4 +132,63 @@ pub fn refresh_static_wallpaper() {
             );
         }
     }
+}
+
+/// Commande du menu contextuel du bureau « Afficher les icônes du bureau » (bascule).
+const CMD_TOGGLE_DESKTOP_ICONS: usize = 0x7402;
+/// Bit `fHideIcons` du premier champ de bits de `SHELLSTATE`.
+const HIDE_ICONS_BIT: i32 = 1 << 12;
+
+unsafe extern "system" fn enum_find_defview(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    if let Some(defview) = find_child(Some(hwnd), None, w!("SHELLDLL_DefView")) {
+        *(lparam.0 as *mut HWND) = defview;
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+/// Vue des icônes du bureau (`SHELLDLL_DefView`), dans Progman ou dans un WorkerW.
+fn find_defview() -> Option<HWND> {
+    // SAFETY: recherche de fenêtres en lecture seule.
+    unsafe {
+        let progman = FindWindowW(w!("Progman"), PCWSTR::null()).ok().filter(|h| !h.is_invalid());
+        if let Some(d) = progman.and_then(|p| find_child(Some(p), None, w!("SHELLDLL_DefView"))) {
+            return Some(d);
+        }
+        let mut found = HWND::default();
+        let _ = EnumWindows(Some(enum_find_defview), LPARAM(&mut found as *mut HWND as isize));
+        (!found.is_invalid()).then_some(found)
+    }
+}
+
+/// Les icônes du bureau sont-elles affichées (réglage Explorer) ?
+pub fn desktop_icons_visible() -> bool {
+    use windows::Win32::UI::Shell::{SHGetSetSettings, SHELLSTATEA, SSF_HIDEICONS};
+    let mut ss = SHELLSTATEA::default();
+    // SAFETY: lecture du réglage dans une structure locale.
+    unsafe { SHGetSetSettings(Some(&mut ss), SSF_HIDEICONS, false) };
+    ss._bitfield1 & HIDE_ICONS_BIT == 0
+}
+
+/// Affiche ou masque les icônes du bureau, exactement comme le menu contextuel du bureau
+/// (réglage persistant d'Explorer, réversible par l'utilisateur à tout moment).
+pub fn set_desktop_icons_visible(visible: bool) -> Result<(), DesktopError> {
+    if desktop_icons_visible() == visible {
+        return Ok(());
+    }
+    let defview = find_defview().ok_or(DesktopError::NoWorker)?;
+    let mut res = 0usize;
+    // SAFETY: commande de menu connue d'Explorer, délai maximal d'une seconde.
+    unsafe {
+        let _ = SendMessageTimeoutW(
+            defview,
+            WM_COMMAND,
+            WPARAM(CMD_TOGGLE_DESKTOP_ICONS),
+            LPARAM(0),
+            SMTO_NORMAL,
+            1000,
+            Some(&mut res),
+        );
+    }
+    Ok(())
 }

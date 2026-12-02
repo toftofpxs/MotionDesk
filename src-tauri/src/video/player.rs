@@ -54,6 +54,10 @@ impl Default for PlayerOptions {
     }
 }
 
+/// Dossier des polices importées, transmis à chaque lecteur (défini une fois au démarrage).
+pub static OSD_FONTS_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+const CLOCK_OVERLAY_ID: &str = "1";
+
 /// Limites de cadence proposées à l'utilisateur.
 pub const FPS_LIMITS: &[u32] = &[24, 30, 60];
 
@@ -170,6 +174,12 @@ impl MpvPlayer {
             Quality::Balanced => {}
         }
         me.apply_fit_option(opts.fit)?;
+        // Polices importées pour l'horloge (en plus des polices du système) ; option facultative.
+        if let Some(dir) = OSD_FONTS_DIR.get() {
+            if let Err(e) = me.set_option("osd-fonts-dir", dir) {
+                log::warn!("dossier de polices non pris en charge : {e}");
+            }
+        }
 
         // SAFETY: handle valide, options définies.
         let rc = unsafe { (lib.initialize)(me.handle.0) };
@@ -339,6 +349,22 @@ impl MpvPlayer {
     /// Chaîne de filtres vidéo (`""` pour aucun filtre).
     pub fn set_vf(&self, vf: &str) -> Result<(), PlayerError> {
         self.set_property("vf", vf)
+    }
+
+    /// Surcouche de texte ASS (horloge) dans un repère de `res_x`×`res_y` pixels ;
+    /// `None` la retire. mpv la redessine même quand la vidéo est en pause.
+    pub fn set_overlay(&self, ass_event: Option<&str>, res_x: i32, res_y: i32) -> Result<(), PlayerError> {
+        match ass_event {
+            Some(ev) => self.command(&[
+                "osd-overlay",
+                CLOCK_OVERLAY_ID,
+                "ass-events",
+                ev,
+                &res_x.max(1).to_string(),
+                &res_y.max(1).to_string(),
+            ]),
+            None => self.command(&["osd-overlay", CLOCK_OVERLAY_ID, "none"]),
+        }
     }
 
     pub fn position(&self) -> Option<f64> {

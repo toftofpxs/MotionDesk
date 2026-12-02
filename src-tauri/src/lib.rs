@@ -1,9 +1,11 @@
 //! MotionDesk — backend Rust.
 
+pub mod clock;
 pub mod commands;
 pub mod database;
 pub mod downloads;
 pub mod library;
+pub mod lockscreen;
 pub mod monitors;
 pub mod performance;
 pub mod settings;
@@ -13,6 +15,7 @@ pub mod wallpaper;
 pub mod windows;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use parking_lot::Mutex;
@@ -48,6 +51,7 @@ fn open_state(app: &App) -> Result<AppState, Box<dyn std::error::Error>> {
         data_dir,
         thumbnails_dir,
         startup_warning,
+        icons_hidden_by_app: AtomicBool::new(false),
     })
 }
 
@@ -82,12 +86,21 @@ pub fn run() {
 
             let state = open_state(app)?;
 
+            // Polices importées pour l'horloge : dossier chargé par chaque lecteur mpv.
+            let fonts_dir = clock::fonts::fonts_dir(&state.data_dir);
+            if std::fs::create_dir_all(&fonts_dir).is_ok() {
+                let _ = video::player::OSD_FONTS_DIR.set(fonts_dir.display().to_string());
+                clock::fonts::register_imported(&fonts_dir);
+            }
+
             // Aperçus : uniquement le dossier des miniatures et les fichiers de la bibliothèque.
             let scope = app.asset_protocol_scope();
             scope.allow_directory(&state.thumbnails_dir, false)?;
             for v in state.db.list_videos().unwrap_or_default() {
                 let _ = scope.allow_file(&v.path);
             }
+            // Aperçu de l'horloge avec les polices importées.
+            scope.allow_directory(&fonts_dir, false)?;
 
             let handle = app.handle().clone();
             let emit: wallpaper::Emit = Arc::new(move |ev: EngineEvent| {
@@ -99,20 +112,40 @@ pub fn run() {
                     log::warn!("émission d'événement impossible : {e}");
                 }
             });
-            let (opts, restore) = {
+            let (opts, restore, auto, clock, hide_icons, taskbar) = {
                 let s = state.settings.lock();
-                (s.startup_player_options(), s.restore_last_wallpaper)
+                (s.startup_player_options(), s.restore_last_wallpaper, s.auto.clone(), s.clock.clone(), s.hide_desktop_icons, s.taskbar)
             };
             let engine = WallpaperEngine::start(opts, emit)?;
+            engine.send(Command::SetAutoPolicy(auto))?;
+            engine.send(Command::SetClock(clock))?;
+            engine.send(Command::SetTaskbar(taskbar))?;
+            if hide_icons {
+                if let Err(e) = commands::personalize::apply_desktop_icons(&state, true) {
+                    log::warn!("icônes du bureau : {e}");
+                }
+            }
+
+            // Migration : anciennes clés « \.DISPLAYn » → identifiants d'écran stables.
+            let current = monitors::list();
+            state.update_assignments(|a| {
+                let old: Vec<(String, String)> = std::mem::take(a).into_iter().collect();
+                for (k, p) in old {
+                    let key = current.iter().find(|m| monitors::matches(m, &k)).map_or(k, |m| m.id.clone());
+                    a.insert(key, p);
+                }
+            });
 
             if restore {
                 for (monitor, path) in state.assignments.lock().iter() {
                     if Path::new(path).is_file() {
                         log::info!("restauration du fond {path} sur {monitor}");
-                        let _ = engine.send(Command::Apply { target: Target::Monitor(monitor.clone()), path: path.into() });
+                        let target = if monitor == monitors::SPAN_ID { Target::Span } else { Target::Monitor(monitor.clone()) };
+                        let _ = engine.send(Command::Apply { target, path: path.into() });
                     }
                 }
             }
+            app.manage(parking_lot::Mutex::new(performance::PerfSampler::new()));
             app.manage(state);
             app.manage(engine);
             let downloads = commands::downloads::create_manager(app.handle())?;
@@ -132,6 +165,16 @@ pub fn run() {
             commands::engine::set_fps_limit,
             commands::engine::set_quality,
             commands::engine::set_suspended,
+            commands::engine::performance_sample,
+            commands::settings::update_auto_policy,
+            commands::personalize::update_clock,
+            commands::personalize::set_hide_desktop_icons,
+            commands::personalize::set_taskbar_mode,
+            commands::personalize::set_lock_screen,
+            commands::personalize::refresh_lock_screen,
+            commands::personalize::list_fonts,
+            commands::personalize::import_font,
+            commands::personalize::remove_font,
             commands::library::list_videos,
             commands::library::import_videos,
             commands::library::set_favorite,
@@ -146,6 +189,11 @@ pub fn run() {
             commands::downloads::cancel_download,
             commands::downloads::list_downloads,
             commands::downloads::clear_downloads,
+            commands::downloads::analyze_url,
+            commands::downloads::probe_media,
+            commands::downloads::start_media_download,
+            commands::downloads::media_tools_status,
+            commands::downloads::update_media_tools,
         ])
         .build(tauri::generate_context!())
         .expect("erreur lors de la construction de MotionDesk");
@@ -159,6 +207,12 @@ pub fn run() {
             // Restaure le bureau : lecteurs et fenêtres détruits, fond statique redessiné.
             if let Some(engine) = app.try_state::<WallpaperEngine>() {
                 engine.shutdown();
+            }
+            // Icônes masquées par MotionDesk : réaffichées, le bureau redevient normal.
+            if let Some(state) = app.try_state::<AppState>() {
+                if state.icons_hidden_by_app.load(Ordering::Acquire) {
+                    let _ = crate::windows::desktop::set_desktop_icons_visible(true);
+                }
             }
             log::info!("MotionDesk fermé proprement");
         }

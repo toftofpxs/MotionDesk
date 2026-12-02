@@ -9,8 +9,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock::ClockSettings;
 use crate::database::{Database, DbError};
 use crate::video::player::{FitMode, PlayerOptions, Quality};
+use crate::wallpaper::AutoPolicy;
+use crate::windows::taskbar::TaskbarMode;
 
 const KEY_SETTINGS: &str = "settings";
 const KEY_ASSIGNMENTS: &str = "assignments";
@@ -34,6 +37,16 @@ pub struct Settings {
     pub storage_dir: Option<String>,
     /// Taille maximale d'un téléchargement, en Mo.
     pub max_download_mb: u32,
+    /// Suspension automatique (jeu, plein écran, fenêtres agrandies, verrouillage, batterie).
+    pub auto: AutoPolicy,
+    /// Horloge dessinée sur le fond animé.
+    pub clock: ClockSettings,
+    /// Masquer les icônes du bureau tant que MotionDesk est ouvert.
+    pub hide_desktop_icons: bool,
+    /// Image du fond animé sur l'écran de verrouillage.
+    pub lock_screen: bool,
+    /// Barre des tâches : normale, masquée automatiquement ou transparente.
+    pub taskbar: TaskbarMode,
 }
 
 /// Bornes acceptées pour la taille maximale d'un téléchargement (Mo).
@@ -54,6 +67,11 @@ impl Default for Settings {
             copy_imports: false,
             storage_dir: None,
             max_download_mb: 4096,
+            auto: AutoPolicy::default(),
+            clock: ClockSettings::default(),
+            hide_desktop_icons: false,
+            lock_screen: false,
+            taskbar: TaskbarMode::Normal,
         }
     }
 }
@@ -134,9 +152,45 @@ pub fn validate_storage_dir(raw: &str) -> Result<PathBuf, String> {
     Ok(p.to_path_buf())
 }
 
+/// Nombre maximal d'exécutables dans la liste des jeux.
+pub const MAX_GAME_PROCESSES: usize = 100;
+
+/// Valide et normalise la liste des exécutables de jeux : noms simples se terminant par .exe.
+pub fn validate_game_processes(list: &[String]) -> Result<Vec<String>, String> {
+    if list.len() > MAX_GAME_PROCESSES {
+        return Err(format!("liste trop longue (maximum {MAX_GAME_PROCESSES})"));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for raw in list {
+        let n = raw.trim();
+        if n.is_empty() {
+            continue;
+        }
+        let valid = n.len() <= 100
+            && n.to_ascii_lowercase().ends_with(".exe")
+            && !n.contains(['\\', '/', ':', '*', '?', '"', '<', '>', '|']);
+        if !valid {
+            return Err(format!("« {n} » n'est pas un nom d'exécutable valide (ex. jeu.exe)"));
+        }
+        if !out.iter().any(|o| o.eq_ignore_ascii_case(n)) {
+            out.push(n.to_string());
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_process_list_validation() {
+        let ok = validate_game_processes(&[" javaw.exe ".into(), "JAVAW.EXE".into(), "".into(), "Game.Exe".into()]).unwrap();
+        assert_eq!(ok, vec!["javaw.exe".to_string(), "Game.Exe".to_string()]);
+        for bad in ["jeu", r"C:\jeu.exe", "../x.exe", "a*.exe", "a|b.exe"] {
+            assert!(validate_game_processes(&[bad.into()]).is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn defaults_are_safe() {

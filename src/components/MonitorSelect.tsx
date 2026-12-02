@@ -1,5 +1,6 @@
 import { Monitor } from "lucide-react";
 import { useEngineStore } from "../stores/engineStore";
+import { SPAN_ID } from "../types/engine";
 
 /** Choix de l'écran cible ; masqué lorsqu'un seul écran est connecté. */
 export function MonitorSelect({ value, onChange }: { value: string; onChange: (v: string) => void }) {
@@ -14,10 +15,11 @@ export function MonitorSelect({ value, onChange }: { value: string; onChange: (v
         className="rounded-md bg-ink-800 px-2 py-1.5 text-ink-100 outline-none"
         aria-label="Écran cible"
       >
-        <option value="all">Tous les écrans</option>
-        {monitors.map((m) => (
+        <option value="all">Tous les écrans (un lecteur par écran)</option>
+        <option value={SPAN_ID}>Étendre sur tous les écrans (un seul lecteur)</option>
+        {monitors.map((m, i) => (
           <option key={m.id} value={m.id}>
-            {m.name} — {m.rect.width}×{m.rect.height}
+            Écran {i + 1} — {m.name} — {m.rect.width}×{m.rect.height}
             {m.primary ? " (principal)" : ""}
           </option>
         ))}

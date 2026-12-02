@@ -3,6 +3,7 @@ dist
 src-tauri/target
 src-tauri/gen
 vendor/libmpv/*.dll
+vendor/tools/*.exe
 *.log
 test-media
 src-tauri/spike.log

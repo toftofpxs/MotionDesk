@@ -7,7 +7,7 @@ use super::{CmdResult, CommandError};
 use crate::database::SCHEMA_VERSION;
 use crate::settings::{self, Settings};
 use crate::state::AppState;
-use crate::wallpaper::{Command, WallpaperEngine};
+use crate::wallpaper::{AutoPolicy, Command, WallpaperEngine};
 
 pub const EVENT_SETTINGS_CHANGED: &str = "settings://changed";
 
@@ -20,7 +20,7 @@ pub struct SettingsView {
     pub effective_storage_dir: String,
 }
 
-fn view(s: Settings) -> SettingsView {
+pub(crate) fn view(s: Settings) -> SettingsView {
     let effective_storage_dir = settings::storage_dir(&s).display().to_string();
     SettingsView { settings: s, effective_storage_dir }
 }
@@ -98,10 +98,32 @@ pub fn reset_settings(
         Command::SetHwdec(o.hwdec),
         Command::SetFpsLimit(o.fps_limit),
         Command::SetQuality(o.quality),
+        Command::SetAutoPolicy(s.auto.clone()),
+        Command::SetClock(s.clock.clone()),
+        Command::SetTaskbar(s.taskbar),
     ] {
         engine.send(cmd)?;
     }
+    if let Err(e) = super::personalize::apply_desktop_icons(&app, s.hide_desktop_icons) {
+        log::warn!("icônes du bureau : {e}");
+    }
     let v = view(s);
+    let _ = handle.emit(EVENT_SETTINGS_CHANGED, &v);
+    Ok(v)
+}
+
+/// Règles de suspension automatique : enregistrées puis appliquées immédiatement au moteur.
+#[tauri::command]
+pub fn update_auto_policy(
+    handle: AppHandle,
+    app: State<'_, AppState>,
+    engine: State<'_, WallpaperEngine>,
+    policy: AutoPolicy,
+) -> CmdResult<SettingsView> {
+    let games = settings::validate_game_processes(&policy.game_processes).map_err(CommandError::Invalid)?;
+    let policy = AutoPolicy { game_processes: games, ..policy };
+    engine.send(Command::SetAutoPolicy(policy.clone()))?;
+    let v = view(app.update_settings(|s| s.auto = policy));
     let _ = handle.emit(EVENT_SETTINGS_CHANGED, &v);
     Ok(v)
 }

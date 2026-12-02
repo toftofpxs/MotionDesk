@@ -10,6 +10,16 @@
 | `cd src-tauri && cargo test --lib moves_file_to_recycle_bin -- --ignored` | Envoi réel d'un fichier temporaire à la Corbeille. |
 | `cd src-tauri && cargo test --test downloads -- --test-threads=1` | Téléchargements contre un serveur HTTP local réel (voir ci-dessous). |
 | `cd src-tauri && cargo test --test downloads -- --ignored --nocapture` | Internet réel : téléchargement d'une vidéo libre, page web détectée, certificats invalides refusés. |
+| `cd src-tauri && cargo test --test media -- --ignored --test-threads=1 --nocapture` | **Internet réel, yt-dlp** : outils présents, analyse d'une vidéo YouTube 4K60 (variantes, recommandation GPU), adresses locales refusées, téléchargement 144p + son (assemblage ffmpeg), annulation (processus tués, dossier de travail supprimé), limite de taille. `MEDIA_TEST_URL` pour une autre vidéo. |
+
+### Résultats plateformes vidéo (yt-dlp 2026.11.23, Deno 2.9.8, GPU sans AV1 matériel)
+
+| Scénario | Résultat |
+|---|---|
+| Analyse YouTube 4K60 HDR (5 s) | 34 variantes de 144p à 2160p60 ; VP9 SDR conseillé à chaque définition (AV1 n'existe qu'en HDR et n'est pas décodé par ce GPU) |
+| 144p H.264 + son | mp4 de 7,9 Mo, statut « assemblage » observé, dossier de travail supprimé |
+| Annulation d'un 4K en cours | annulé en < 1 s, aucun yt-dlp/ffmpeg/Deno restant, dossier supprimé |
+| Limite 10 Mo, variante de 120 Mo | refus immédiat « trop volumineux » |
 
 ### Résultats de la phase 4 (téléchargements)
 
@@ -55,6 +65,21 @@ cargo run --example make_test_video -- ../test-media/degrade-anime-1080p.mp4 192
 
 Le CPU mesuré est celui du processus MotionDesk ; le décodage matériel et la composition
 s'exécutent sur le GPU et dans DWM, non comptés ici (tableau GPU prévu en phase 5).
+
+### Résultats de la phase 5 (`cargo test --test auto_suspend -- --ignored --test-threads=1 --nocapture`)
+
+| Scénario | Résultat |
+|---|---|
+| Fenêtre plein écran de test sur l'écran principal | pause en 338 ms (règle plein écran), reprise en 230 ms après fermeture ; CPU du processus 0,44 % → 0,00 % ; le lecteur reste prêt |
+| Fenêtre agrandie | détection réelle constatée sur la fenêtre agrandie de l'éditeur de l'utilisateur (écran mis en pause « Maximized ») ; règle désactivable vérifiée |
+| Jeu au premier plan (exécutable du test déclaré comme jeu) | suspension complète (lecteurs détruits), surveillance maintenue, reprise quand le jeu quitte le premier plan |
+| Verrouillage avec la règle désactivée | lecture conservée |
+| Mode étendu | un seul lecteur pour tous les écrans ; un fond par écran remplace le mode étendu |
+| Identifiants d'écran | identifiant stable `\\?\DISPLAY#…` ; une ancienne clé `\\.\DISPLAY1` est reconnue et migrée au démarrage (constaté sur les données réelles) |
+| Compteurs | CPU/RAM système et processus, compteurs GPU PDH lus sur la machine réelle |
+
+Non vérifiables ici : débranchement/rebranchement physique d'un écran, passage réel sur batterie, jeu en plein
+écran exclusif réel (seul le chemin « liste de jeux » a été déclenché).
 
 ## Manuels (Windows requis)
 
