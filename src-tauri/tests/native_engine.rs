@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use motiondesk_lib::performance::{self, CpuSampler};
 use motiondesk_lib::video::player::{FitMode, PlayerOptions, Quality};
 use motiondesk_lib::wallpaper::{
-    Command, EngineEvent, EngineSnapshot, EngineStatus, SuspendReason, Target, WallpaperEngine,
+    AutoPolicy, Command, EngineEvent, EngineSnapshot, EngineStatus, SuspendReason, Target, WallpaperEngine,
 };
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
@@ -31,7 +31,16 @@ fn engine() -> WallpaperEngine {
             eprintln!("erreur moteur : {message}");
         }
     });
-    WallpaperEngine::start(PlayerOptions::default(), emit).expect("démarrage")
+    let e = WallpaperEngine::start(PlayerOptions::default(), emit).expect("démarrage");
+    // Règles automatiques neutralisées : ces tests ne doivent pas dépendre des fenêtres ouvertes.
+    e.send(Command::SetAutoPolicy(AutoPolicy {
+        pause_on_fullscreen: false,
+        pause_when_maximized: false,
+        suspend_on_game: false,
+        ..AutoPolicy::default()
+    }))
+    .unwrap();
+    e
 }
 
 fn wait_for(e: &WallpaperEngine, what: &str, f: impl Fn(&EngineSnapshot) -> bool) -> EngineSnapshot {

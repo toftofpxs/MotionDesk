@@ -26,7 +26,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src ipc: http://ipc.localhost",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; font-src 'self' data: asset: http://asset.localhost; connect-src ipc: http://ipc.localhost",
       "assetProtocol": {
         "enable": true,
         "scope": []
@@ -45,7 +45,10 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../vendor/libmpv/libmpv-2.dll": "libmpv-2.dll"
+      "../vendor/libmpv/libmpv-2.dll": "libmpv-2.dll",
+      "../vendor/tools/yt-dlp.exe": "tools/yt-dlp.exe",
+      "../vendor/tools/deno.exe": "tools/deno.exe",
+      "../vendor/tools/ffmpeg.exe": "tools/ffmpeg.exe"
     },
     "windows": {
       "webviewInstallMode": {

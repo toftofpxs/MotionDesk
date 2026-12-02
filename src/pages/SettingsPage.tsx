@@ -3,6 +3,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { FolderOpen, ImageOff, Info, RotateCcw } from "lucide-react";
 import { Card } from "../components/Card";
 import { EngineOptions } from "../components/EngineOptions";
+import { AutoSuspendSettings } from "../components/settings/AutoSuspendSettings";
+import { MonitorsSettings } from "../components/settings/MonitorsSettings";
 import { Modal } from "../components/Modal";
 import { Toggle } from "../components/Toggle";
 import { engineService, errorMessage } from "../services/engine";
@@ -78,6 +80,10 @@ export function SettingsPage() {
 
       <EngineOptions />
 
+      <AutoSuspendSettings />
+
+      <MonitorsSettings />
+
       <Section title="Réinitialisation">
         <Row label="Réinitialiser les paramètres" hint="La bibliothèque et vos fichiers sont conservés">
           <button
@@ -103,7 +109,7 @@ export function SettingsPage() {
           </dl>
           <p className="mt-3 flex items-start gap-2 text-xs text-ink-400">
             <Info size={14} className="mt-0.5 shrink-0" />
-            Lancement avec Windows, zone de notification et détection des jeux arrivent dans les prochaines phases.
+            Lancement avec Windows et zone de notification arrivent en phase 6.
           </p>
         </Section>
       )}

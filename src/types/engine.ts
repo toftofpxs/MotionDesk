@@ -3,7 +3,20 @@
 export type FitMode = "fill" | "fit" | "stretch";
 export type EngineStatus = "idle" | "playing" | "paused" | "suspended" | "error";
 export type Quality = "performance" | "balanced" | "quality";
-export type SuspendReason = "manual" | "locked" | "sleep" | "game" | "fullscreen" | "battery";
+export type SuspendReason = "manual" | "locked" | "sleep" | "game" | "battery";
+export type Cover = "maximized" | "fullscreen";
+
+/** Identifiant de l'écran virtuel du mode étendu (un seul lecteur sur tous les écrans). */
+export const SPAN_ID = "span";
+
+export interface AutoPolicy {
+  pauseOnFullscreen: boolean;
+  pauseWhenMaximized: boolean;
+  suspendOnGame: boolean;
+  suspendOnLock: boolean;
+  suspendOnBattery: boolean;
+  gameProcesses: string[];
+}
 /** null = cadence d'origine. */
 export type FpsLimit = 24 | 30 | 60 | null;
 
@@ -19,6 +32,8 @@ export interface ScreenState {
   position: number | null;
   duration: number | null;
   paused: boolean;
+  /** Pause automatique : écran masqué par une fenêtre. */
+  autoPaused: boolean;
   error: string | null;
 }
 
@@ -34,6 +49,13 @@ export interface EngineSnapshot {
   suspendReasons: SuspendReason[];
   lastError: string | null;
   screens: ScreenState[];
+  monitors: MonitorInfo[];
+  span: boolean;
+  covered: { monitorId: string; cover: Cover }[];
+  game: string | null;
+  onBattery: boolean;
+  auto: AutoPolicy;
+  watching: boolean;
 }
 
 export interface EngineErrorEvent {
@@ -42,13 +64,38 @@ export interface EngineErrorEvent {
   message: string;
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export interface MonitorInfo {
+  /** Identifiant stable de l'écran physique. */
   id: string;
+  /** Nom système courant (\.DISPLAY1). */
+  device: string;
   name: string;
-  rect: { x: number; y: number; width: number; height: number };
+  rect: Rect;
+  work: Rect;
   primary: boolean;
   refreshRate: number | null;
   orientation: "landscape" | "portrait";
 }
 
 export const VIDEO_EXTENSIONS = ["mp4", "m4v", "mkv", "webm", "mov", "avi"] as const;
+
+export interface PerfSample {
+  processCpu: number | null;
+  processMemory: { workingSet: number; privateBytes: number } | null;
+  systemCpu: number | null;
+  systemMemory: { total: number; used: number } | null;
+  gpu: {
+    systemPercent: number;
+    processPercent: number;
+    processVideoDecodePercent: number;
+    processDedicatedBytes: number | null;
+  } | null;
+  cores: number;
+}

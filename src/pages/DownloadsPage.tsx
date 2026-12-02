@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -10,17 +10,19 @@ import {
   MonitorPlay,
   RefreshCw,
   ShieldCheck,
+  Wrench,
   X,
 } from "lucide-react";
 import { Card } from "../components/Card";
+import { MediaResult } from "../components/downloads/MediaResult";
 import { formatSize } from "../lib/format";
 import { looksLikeUrl, downloadsService } from "../services/downloads";
 import { engineService, errorMessage } from "../services/engine";
 import { useDownloadsStore } from "../stores/downloadsStore";
 import { toast } from "../stores/toastStore";
-import type { DownloadJob, UrlInfo } from "../types/downloads";
+import type { Analysis, DownloadJob, ToolsStatus, UrlInfo } from "../types/downloads";
 
-type Inspection = { state: "idle" } | { state: "loading" } | { state: "done"; info: UrlInfo } | { state: "error"; message: string };
+type Inspection = { state: "idle" } | { state: "loading" } | { state: "done"; result: Analysis } | { state: "error"; message: string };
 
 const fmtSpeed = (b: number | null) => (b === null ? "" : `${formatSize(Math.round(b))}/s`);
 
@@ -45,17 +47,19 @@ export function DownloadsPage({ onOpenLibrary }: { onOpenLibrary: () => void }) 
     }
     setInsp({ state: "loading" });
     try {
-      setInsp({ state: "done", info: await downloadsService.inspect(u) });
+      setInsp({ state: "done", result: await downloadsService.analyze(u) });
     } catch (e) {
       setInsp({ state: "error", message: errorMessage(e) });
     }
   };
 
-  const start = async (target: string) => {
+  const start = async (target: string, media?: { formatId: string; withAudio: boolean }) => {
     setStarting(true);
     try {
-      const job = await downloadsService.start(target);
-      toast.info(`Téléchargement de « ${job.fileName} » démarré`);
+      const job = media
+        ? await downloadsService.startMedia(target, media.formatId, media.withAudio)
+        : await downloadsService.start(target);
+      toast.info(`Téléchargement de « ${job.title ?? job.fileName} » démarré`);
       setUrl("");
       setInsp({ state: "idle" });
     } catch (e) {
@@ -69,19 +73,23 @@ export function DownloadsPage({ onOpenLibrary }: { onOpenLibrary: () => void }) 
     if (j.libraryId === null) return;
     try {
       await engineService.applyVideo(j.libraryId);
-      toast.success(`« ${j.fileName} » appliqué`);
+      toast.success(`« ${j.title ?? j.fileName} » appliqué`);
     } catch (e) {
       toast.error(errorMessage(e));
     }
   };
 
-  const finished = jobs.filter((j) => j.status !== "downloading" && j.status !== "importing").length;
+  const retry = (j: DownloadJob) => (j.media ? start(j.url, j.media) : start(j.url));
+
+  const finished = jobs.filter((j) => j.status === "completed" || j.status === "failed" || j.status === "cancelled").length;
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-5 p-8 animate-fade-in">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Téléchargements</h1>
-        <p className="mt-1 text-sm text-ink-400">Collez le lien direct d'un fichier vidéo (.mp4, .webm, .mkv, .mov, .avi).</p>
+        <p className="mt-1 text-sm text-ink-400">
+          Collez le lien d'une vidéo YouTube, Vimeo, X, TikTok… ou le lien direct d'un fichier (.mp4, .webm, .mkv).
+        </p>
       </header>
 
       <Card>
@@ -108,7 +116,7 @@ export function DownloadsPage({ onOpenLibrary }: { onOpenLibrary: () => void }) 
                   void analyze(t);
                 }
               }}
-              placeholder="https://exemple.com/video.mp4"
+              placeholder="https://www.youtube.com/watch?v=…"
               spellCheck={false}
               aria-label="Adresse de la vidéo"
               className="flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-ink-400"
@@ -128,13 +136,28 @@ export function DownloadsPage({ onOpenLibrary }: { onOpenLibrary: () => void }) 
             <AlertTriangle size={17} className="mt-0.5 shrink-0" /> {insp.message}
           </div>
         )}
-        {insp.state === "done" && <InspectionResult info={insp.info} starting={starting} onStart={() => start(insp.info.url)} />}
+        {insp.state === "loading" && (
+          <p className="mt-4 text-xs text-ink-400">Analyse en cours… (quelques secondes pour une plateforme vidéo)</p>
+        )}
+        {insp.state === "done" && insp.result.kind === "direct" && (
+          <InspectionResult info={insp.result.info} starting={starting} onStart={() => start(insp.result.info.url)} />
+        )}
+        {insp.state === "done" && insp.result.kind === "media" && (
+          <MediaResult
+            key={insp.result.info.url}
+            info={insp.result.info}
+            starting={starting}
+            onStart={(formatId, withAudio) => start(insp.result.info.url, { formatId, withAudio })}
+          />
+        )}
 
         <p className="mt-4 flex items-start gap-2 text-xs text-ink-400">
           <ShieldCheck size={14} className="mt-0.5 shrink-0 text-emerald-400/80" />
-          Adresses locales et privées bloquées, redirections vérifiées, certificats toujours validés. Chaque fichier est contrôlé
-          avant d'entrer dans la bibliothèque. Ne téléchargez que des contenus que vous avez le droit d'utiliser.
+          Adresses locales et privées bloquées, certificats toujours validés. Chaque fichier est contrôlé avant d'entrer dans la
+          bibliothèque. Ne téléchargez que des contenus que vous avez le droit d'utiliser : les conditions de certaines plateformes
+          l'interdisent.
         </p>
+        <ToolsLine />
       </Card>
 
       <section className="flex flex-col gap-3">
@@ -154,7 +177,7 @@ export function DownloadsPage({ onOpenLibrary }: { onOpenLibrary: () => void }) 
               key={j.id}
               job={j}
               onCancel={() => downloadsService.cancel(j.id).catch((e) => toast.error(errorMessage(e)))}
-              onRetry={() => start(j.url)}
+              onRetry={() => retry(j)}
               onApply={() => apply(j)}
               onOpenLibrary={onOpenLibrary}
             />
@@ -165,16 +188,62 @@ export function DownloadsPage({ onOpenLibrary }: { onOpenLibrary: () => void }) 
   );
 }
 
+/** Version de yt-dlp et mise à jour (les plateformes changent souvent leur fonctionnement). */
+function ToolsLine() {
+  const [status, setStatus] = useState<ToolsStatus | null>(null);
+  const [updating, setUpdating] = useState(false);
+  useEffect(() => {
+    downloadsService.toolsStatus().then(setStatus, () => setStatus(null));
+  }, []);
+  const update = async () => {
+    setUpdating(true);
+    try {
+      const before = status?.ytdlpVersion;
+      const s = await downloadsService.updateTools();
+      setStatus(s);
+      toast.success(s.ytdlpVersion === before ? `yt-dlp est déjà à jour (${s.ytdlpVersion})` : `yt-dlp mis à jour : ${s.ytdlpVersion}`);
+    } catch (e) {
+      toast.error(errorMessage(e));
+    } finally {
+      setUpdating(false);
+    }
+  };
+  if (!status) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-400">
+      <Wrench size={13} className="shrink-0" />
+      {status.available ? (
+        <span>
+          Plateformes vidéo : yt-dlp {status.ytdlpVersion}
+          {status.ffmpeg ? "" : " · sans ffmpeg (pas de son)"}
+        </span>
+      ) : (
+        <span className="text-amber-200/80">Plateformes vidéo indisponibles</span>
+      )}
+      {status.problem && <span className="text-amber-200/80">— {status.problem}</span>}
+      {status.available && (
+        <button
+          onClick={update}
+          disabled={updating}
+          className="flex items-center gap-1 rounded px-1.5 py-0.5 text-ink-300 hover:bg-ink-700 hover:text-ink-100 disabled:opacity-50"
+        >
+          {updating ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+          {updating ? "Mise à jour…" : "Mettre à jour"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function InspectionResult({ info, starting, onStart }: { info: UrlInfo; starting: boolean; onStart: () => void }) {
   if (info.kind === "webPage") {
     return (
       <div className="mt-4 flex items-start gap-3 rounded-lg bg-amber-500/10 p-3 text-sm text-amber-100">
         <Globe size={17} className="mt-0.5 shrink-0" />
         <div>
-          <div className="font-medium">Cette adresse est une page web, pas un fichier vidéo.</div>
+          <div className="font-medium">Aucune vidéo trouvée sur cette page.</div>
           <div className="mt-0.5 text-xs text-amber-100/70">
-            Utilisez le lien direct du fichier (il se termine généralement par .mp4 ou .webm). Les pages de plateformes de partage ne
-            sont pas prises en charge.
+            Ouvrez la page de la vidéo elle-même (pas une liste ou un profil), ou utilisez le lien direct du fichier (.mp4, .webm).
           </div>
         </div>
       </div>
@@ -219,6 +288,7 @@ function InspectionResult({ info, starting, onStart }: { info: UrlInfo; starting
 
 const STATUS: Record<DownloadJob["status"], { label: string; cls: string }> = {
   downloading: { label: "En cours", cls: "text-accent-400" },
+  processing: { label: "Assemblage image + son…", cls: "text-sky-300" },
   importing: { label: "Vérification et import…", cls: "text-sky-300" },
   completed: { label: "Ajouté à la bibliothèque", cls: "text-emerald-400" },
   failed: { label: "Échec", cls: "text-red-400" },
@@ -234,17 +304,22 @@ function JobRow(props: { job: DownloadJob; onCancel: () => void; onRetry: () => 
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium">{j.fileName}</span>
+            <span className="truncate text-sm font-medium" title={j.title ?? j.fileName}>
+              {j.title ?? j.fileName}
+            </span>
             <span className={`shrink-0 text-xs ${st.cls}`}>
               {j.status === "completed" && <CheckCircle2 size={12} className="mr-1 inline" />}
               {st.label}
             </span>
           </div>
-          <div className="mt-0.5 truncate text-xs text-ink-400" title={j.url}>
-            {j.url}
+          <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs text-ink-400">
+            {j.quality && <span className="shrink-0 rounded bg-ink-700 px-1.5 py-0.5 text-[11px] text-ink-300">{j.quality}</span>}
+            <span className="truncate" title={j.url}>
+              {j.url}
+            </span>
           </div>
         </div>
-        {j.status === "downloading" && (
+        {(j.status === "downloading" || j.status === "processing") && (
           <button onClick={props.onCancel} title="Annuler" aria-label="Annuler" className="rounded-lg bg-ink-700 p-2 hover:bg-red-600">
             <X size={15} />
           </button>
@@ -269,12 +344,12 @@ function JobRow(props: { job: DownloadJob; onCancel: () => void; onRetry: () => 
         )}
       </div>
 
-      {(j.status === "downloading" || j.status === "importing") && (
+      {(j.status === "downloading" || j.status === "processing" || j.status === "importing") && (
         <div className="mt-3">
           <div className="h-1.5 overflow-hidden rounded-full bg-ink-700">
             <div
               className={`h-full rounded-full bg-accent-500 transition-[width] duration-300 ${
-                pct === null || j.status === "importing" ? "w-1/3 animate-pulse" : ""
+                pct === null || j.status !== "downloading" ? "w-1/3 animate-pulse" : ""
               }`}
               style={pct !== null && j.status === "downloading" ? { width: `${pct}%` } : undefined}
             />

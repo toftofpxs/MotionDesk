@@ -1,13 +1,14 @@
-import { Activity, Download, Home, Library, Settings, type LucideIcon } from "lucide-react";
+import { Activity, Download, Home, Library, Palette, Settings, type LucideIcon } from "lucide-react";
 import { StatusDot } from "./StatusBadge";
 import { activeDownloads, useDownloadsStore } from "../stores/downloadsStore";
 import { useEngineStore } from "../stores/engineStore";
 
-export type PageId = "home" | "library" | "downloads" | "performance" | "settings";
+export type PageId = "home" | "library" | "personalize" | "downloads" | "performance" | "settings";
 
 const NAV: { id: PageId; label: string; icon: LucideIcon }[] = [
   { id: "home", label: "Accueil", icon: Home },
   { id: "library", label: "Bibliothèque", icon: Library },
+  { id: "personalize", label: "Personnalisation", icon: Palette },
   { id: "downloads", label: "Téléchargements", icon: Download },
   { id: "performance", label: "Performances", icon: Activity },
   { id: "settings", label: "Paramètres", icon: Settings },

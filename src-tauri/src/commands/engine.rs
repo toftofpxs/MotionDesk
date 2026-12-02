@@ -7,26 +7,31 @@ use tauri::{AppHandle, Emitter, State};
 
 use super::{CmdResult, CommandError};
 use crate::database::now_ms;
-use crate::monitors::{self, MonitorInfo};
+use crate::monitors::{self, MonitorInfo, SPAN_ID};
 use crate::state::AppState;
 use crate::video::player::{FitMode, Quality, FPS_LIMITS};
 use crate::wallpaper::{Command, EngineSnapshot, SuspendReason, Target, WallpaperEngine};
 
 fn monitor_ids(monitor_id: &Option<String>) -> Vec<String> {
     match monitor_id {
+        Some(id) if id == SPAN_ID => vec![SPAN_ID.to_string()],
         Some(id) => vec![id.clone()],
         None => monitors::list().into_iter().map(|m| m.id).collect(),
     }
 }
 
 fn target(monitor_id: Option<String>) -> Target {
-    monitor_id.map(Target::Monitor).unwrap_or(Target::All)
+    match monitor_id {
+        Some(id) if id == SPAN_ID => Target::Span,
+        Some(id) => Target::Monitor(id),
+        None => Target::All,
+    }
 }
 
 /// Valide un identifiant d'écran fourni par le frontend.
 fn validate_monitor(monitor_id: &Option<String>) -> CmdResult<()> {
     if let Some(id) = monitor_id {
-        if !monitors::list().iter().any(|m| &m.id == id) {
+        if id != SPAN_ID && !monitors::list().iter().any(|m| monitors::matches(m, id)) {
             return Err(CommandError::Invalid(format!("écran inconnu : {id}")));
         }
     }
@@ -59,14 +64,24 @@ pub fn apply_video(
         return Err(CommandError::Invalid(format!("fichier introuvable : {}", video.path)));
     }
     let ids = monitor_ids(&monitor_id);
+    let span = ids.first().is_some_and(|i| i == SPAN_ID);
     engine.send(Command::Apply { target: target(monitor_id), path: path.to_path_buf() })?;
     app.db.touch_last_used(id, now_ms())?;
     let _ = handle.emit(super::library::EVENT_LIBRARY_CHANGED, ());
+    // Même logique que le moteur : le mode étendu remplace les fonds par écran, et inversement.
     app.update_assignments(|a| {
+        if span {
+            a.clear();
+        } else {
+            a.remove(SPAN_ID);
+        }
         for m in ids {
             a.insert(m, video.path.clone());
         }
     });
+    if app.settings.lock().lock_screen {
+        super::personalize::refresh_lock_screen_later(&handle);
+    }
     Ok(())
 }
 
@@ -197,5 +212,20 @@ mod tests {
     fn unknown_monitor_is_rejected() {
         assert!(validate_monitor(&Some(r"\\.\DISPLAY999".into())).is_err());
         assert!(validate_monitor(&None).is_ok());
+        assert!(validate_monitor(&Some(SPAN_ID.into())).is_ok());
+        let real = monitors::list().remove(0);
+        assert!(validate_monitor(&Some(real.id)).is_ok());
+        assert!(validate_monitor(&Some(real.device)).is_ok(), "ancien identifiant accepté");
     }
+}
+
+/// Échantillon de performances. Appelé chaque seconde par la page Performances, uniquement
+/// lorsqu'elle est affichée ; demande aussi au moteur de republier ses mesures (i/s, décodeur).
+#[tauri::command]
+pub fn performance_sample(
+    engine: State<'_, WallpaperEngine>,
+    sampler: State<'_, parking_lot::Mutex<crate::performance::PerfSampler>>,
+) -> crate::performance::PerfSample {
+    let _ = engine.send(Command::Refresh);
+    sampler.lock().sample()
 }

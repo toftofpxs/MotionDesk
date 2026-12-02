@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 
 use parking_lot::Mutex;
 
@@ -17,6 +18,8 @@ pub struct AppState {
     pub thumbnails_dir: PathBuf,
     /// Problème non bloquant survenu au démarrage (ex. base inutilisable → base temporaire).
     pub startup_warning: Option<String>,
+    /// Les icônes du bureau ont été masquées par MotionDesk (à réafficher à la fermeture).
+    pub icons_hidden_by_app: AtomicBool,
 }
 
 impl AppState {

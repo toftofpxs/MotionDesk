@@ -7,10 +7,12 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use reqwest::{Client, StatusCode};
+use serde::Serialize;
 use tokio::io::AsyncWriteExt;
 use url::Url;
 
 use super::http::{self, content_length, get_following, http_status_error, net_error, parse_content_range, ResourceKind};
+use super::media::{MediaInfo, MediaTools};
 use super::net::{validate_url, NetPolicy};
 use super::{mb, DownloadError, DownloadJob, DownloadProgress, DownloadStatus, Provider, UrlInfo};
 use crate::database::now_ms;
@@ -19,8 +21,8 @@ use crate::library::unique_destination;
 pub const MAX_ACTIVE: usize = 3;
 /// Reprises automatiques après une coupure (si le serveur accepte Range).
 pub const MAX_RESUMES: u32 = 3;
-const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
-const PARTIAL_DIR: &str = ".motiondesk-partial";
+pub(in crate::downloads) const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+pub(in crate::downloads) const PARTIAL_DIR: &str = ".motiondesk-partial";
 
 #[derive(Debug, Clone)]
 pub struct DownloadConfig {
@@ -40,19 +42,38 @@ pub trait DownloadSink: Send + Sync {
     fn progress(&self, p: DownloadProgress);
 }
 
-struct Entry {
-    job: DownloadJob,
-    cancel: Arc<AtomicBool>,
+pub(in crate::downloads) struct Entry {
+    pub(in crate::downloads) job: DownloadJob,
+    pub(in crate::downloads) cancel: Arc<AtomicBool>,
+}
+
+/// Branchement du fournisseur « plateformes vidéo » (absent dans les tests HTTP).
+#[derive(Clone)]
+pub struct MediaContext {
+    pub tools: Arc<MediaTools>,
+    /// Accélération matérielle activée dans les préférences (influence la recommandation).
+    pub hwdec: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+/// Résultat de l'analyse d'une adresse : fichier direct ou page d'une plateforme.
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Analysis {
+    Direct { info: UrlInfo },
+    Media { info: MediaInfo },
 }
 
 pub struct DownloadManager {
     client: Client,
-    policy: NetPolicy,
-    jobs: Mutex<Vec<Entry>>,
-    next_id: AtomicU64,
-    config: ConfigFn,
-    import: ImportFn,
-    sink: Arc<dyn DownloadSink>,
+    pub(in crate::downloads) policy: NetPolicy,
+    pub(in crate::downloads) jobs: Mutex<Vec<Entry>>,
+    pub(in crate::downloads) next_id: AtomicU64,
+    pub(in crate::downloads) config: ConfigFn,
+    pub(in crate::downloads) import: ImportFn,
+    pub(in crate::downloads) sink: Arc<dyn DownloadSink>,
+    pub(in crate::downloads) media: Mutex<Option<MediaContext>>,
+    /// Dernières analyses yt-dlp (évite une seconde analyse au démarrage du téléchargement).
+    pub(in crate::downloads) media_cache: Mutex<Vec<(String, Instant, MediaInfo)>>,
 }
 
 enum Attempt {
@@ -76,7 +97,42 @@ impl DownloadManager {
             config,
             import,
             sink,
+            media: Mutex::new(None),
+            media_cache: Mutex::new(Vec::new()),
         }))
+    }
+
+    pub fn set_media(&self, ctx: MediaContext) {
+        *self.media.lock() = Some(ctx);
+    }
+
+    pub fn media_tools(&self) -> Option<Arc<MediaTools>> {
+        self.media.lock().as_ref().map(|c| Arc::clone(&c.tools))
+    }
+
+    /// Fichier direct si le serveur renvoie une vidéo ; sinon (page web, refus du serveur aux
+    /// clients non navigateurs…) analyse par yt-dlp quand il est disponible.
+    pub async fn analyze(&self, raw: &str) -> Result<Analysis, DownloadError> {
+        validate_url(raw, self.policy)?;
+        let direct = self.inspect(raw).await;
+        let try_media = match &direct {
+            Ok(info) => info.kind == ResourceKind::WebPage,
+            Err(DownloadError::InvalidUrl(_) | DownloadError::Blocked(_)) => false,
+            Err(_) => true,
+        };
+        if try_media && self.media.lock().is_some() {
+            match self.probe_media(raw).await {
+                Ok(info) => return Ok(Analysis::Media { info }),
+                // Une page web sans vidéo reconnue : l'erreur de yt-dlp est la plus parlante.
+                Err(e) if direct.as_ref().is_ok_and(|i| i.kind == ResourceKind::WebPage) => return Err(e),
+                Err(e) => log::info!("analyse yt-dlp sans résultat pour {raw} : {e}"),
+            }
+        }
+        direct.map(|info| Analysis::Direct { info })
+    }
+
+    pub(in crate::downloads) fn active_count(&self) -> usize {
+        self.jobs.lock().iter().filter(|e| e.job.status.is_active()).count()
     }
 
     /// Valide l'URL et interroge le serveur, sans rien télécharger.
@@ -96,7 +152,7 @@ impl DownloadManager {
 
     /// Démarre un téléchargement après une nouvelle inspection de l'URL.
     pub async fn start(self: &Arc<Self>, raw: &str) -> Result<DownloadJob, DownloadError> {
-        if self.jobs.lock().iter().filter(|e| e.job.status.is_active()).count() >= MAX_ACTIVE {
+        if self.active_count() >= MAX_ACTIVE {
             return Err(DownloadError::Busy(MAX_ACTIVE));
         }
         let info = self.inspect(raw).await?;
@@ -138,6 +194,9 @@ impl DownloadManager {
             resumes: 0,
             library_id: None,
             created_at: now_ms(),
+            title: None,
+            quality: None,
+            media: None,
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.jobs.lock().push(Entry { job: job.clone(), cancel: Arc::clone(&cancel) });
@@ -151,7 +210,7 @@ impl DownloadManager {
     pub fn cancel(&self, id: u64) -> Result<(), DownloadError> {
         let jobs = self.jobs.lock();
         let e = jobs.iter().find(|e| e.job.id == id).ok_or(DownloadError::NotFound)?;
-        if e.job.status == DownloadStatus::Downloading {
+        if e.job.status.is_cancellable() {
             e.cancel.store(true, Ordering::Release);
         }
         Ok(())
@@ -170,17 +229,17 @@ impl DownloadManager {
         }
     }
 
-    fn notify(&self) {
+    pub(in crate::downloads) fn notify(&self) {
         self.sink.changed(self.list());
     }
 
-    fn update(&self, id: u64, f: impl FnOnce(&mut DownloadJob)) {
+    pub(in crate::downloads) fn update(&self, id: u64, f: impl FnOnce(&mut DownloadJob)) {
         if let Some(e) = self.jobs.lock().iter_mut().find(|e| e.job.id == id) {
             f(&mut e.job);
         }
     }
 
-    fn finish(&self, id: u64, status: DownloadStatus, error: Option<String>) {
+    pub(in crate::downloads) fn finish(&self, id: u64, status: DownloadStatus, error: Option<String>) {
         self.update(id, |j| {
             j.status = status;
             j.error = error;
@@ -216,6 +275,12 @@ impl DownloadManager {
             self.finish(id, DownloadStatus::Failed, Some(DownloadError::Io(e.to_string()).to_string()));
             return;
         }
+        self.import_downloaded(id, dest).await;
+    }
+
+    /// Vérification par libmpv et ajout à la bibliothèque d'un fichier complet ; un fichier
+    /// illisible est supprimé.
+    pub(in crate::downloads) async fn import_downloaded(&self, id: u64, dest: PathBuf) {
         self.update(id, |j| {
             j.status = DownloadStatus::Importing;
             j.speed = None;
