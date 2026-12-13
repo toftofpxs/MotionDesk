@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "motiondesk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libloading 0.9.1",
  "log",
