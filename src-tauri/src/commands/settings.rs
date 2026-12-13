@@ -36,6 +36,7 @@ pub struct GeneralPatch {
     /// `Some("")` rétablit le dossier par défaut.
     pub storage_dir: Option<String>,
     pub max_download_mb: Option<u32>,
+    pub auto_check_updates: Option<bool>,
 }
 
 #[tauri::command]
@@ -68,6 +69,9 @@ pub fn update_settings(handle: AppHandle, app: State<'_, AppState>, patch: Gener
         }
         if let Some(v) = patch.mute_on_start {
             s.mute_on_start = v;
+        }
+        if let Some(v) = patch.auto_check_updates {
+            s.auto_check_updates = v;
         }
         if let Some(v) = patch.copy_imports {
             s.copy_imports = v;

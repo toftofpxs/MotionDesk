@@ -5,6 +5,7 @@ pub mod engine;
 pub mod library;
 pub mod personalize;
 pub mod settings;
+pub mod updater;
 
 use serde::Serialize;
 

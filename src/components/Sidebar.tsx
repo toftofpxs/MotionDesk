@@ -2,6 +2,7 @@ import { Activity, Download, Home, Library, Palette, Settings, type LucideIcon }
 import { StatusDot } from "./StatusBadge";
 import { activeDownloads, useDownloadsStore } from "../stores/downloadsStore";
 import { useEngineStore } from "../stores/engineStore";
+import { useUpdaterStore } from "../stores/updaterStore";
 
 export type PageId = "home" | "library" | "personalize" | "downloads" | "performance" | "settings";
 
@@ -17,6 +18,7 @@ const NAV: { id: PageId; label: string; icon: LucideIcon }[] = [
 export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: PageId) => void }) {
   const status = useEngineStore((s) => s.snapshot?.status ?? "idle");
   const downloading = useDownloadsStore((s) => activeDownloads(s.jobs));
+  const updateAvailable = useUpdaterStore((s) => s.status === "available");
   return (
     <nav className="flex w-56 shrink-0 flex-col gap-1 border-r border-white/5 bg-ink-900 p-3">
       {NAV.map(({ id, label, icon: Icon }) => {
@@ -33,6 +35,9 @@ export function Sidebar({ page, onNavigate }: { page: PageId; onNavigate: (p: Pa
             {label}
             {id === "downloads" && downloading > 0 && (
               <span className="ml-auto rounded-full bg-accent-500 px-1.5 text-[11px] font-medium text-white">{downloading}</span>
+            )}
+            {id === "settings" && updateAvailable && (
+              <span className="ml-auto size-2 rounded-full bg-accent-400" title="Mise à jour disponible" />
             )}
           </button>
         );

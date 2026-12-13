@@ -3,6 +3,7 @@ import { useDownloadsStore } from "../stores/downloadsStore";
 import { useEngineStore } from "../stores/engineStore";
 import { useLibraryStore } from "../stores/libraryStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useUpdaterStore } from "../stores/updaterStore";
 
 /** Branche les écouteurs d'événements (moteur, bibliothèque, réglages) pour toute la session. */
 export function useAppInit() {
@@ -14,6 +15,7 @@ export function useAppInit() {
       useLibraryStore.getState().init,
       useSettingsStore.getState().init,
       useDownloadsStore.getState().init,
+      useUpdaterStore.getState().init,
     ]) {
       init()
         .then((d) => (cancelled ? d() : disposers.push(d)))

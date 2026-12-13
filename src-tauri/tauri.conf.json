@@ -35,6 +35,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": [
       "nsis"
     ],
@@ -53,6 +54,17 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVBNjE3M0JEN0JBMENFMDIKUldRQ3pxQjd2WE5oV2l0SE5OU25sQ0VCK0lZc3JVYXVqd1pISWJoSkQrWDRXMGlxU2J4ZDQwcHYK",
+      "endpoints": [
+        "https://github.com/toftofpxs/MotionDesk/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

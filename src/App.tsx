@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Sidebar, type PageId } from "./components/Sidebar";
 import { TitleBar } from "./components/TitleBar";
 import { Toasts } from "./components/Toasts";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { useAppInit } from "./hooks/useAppInit";
 import { DownloadsPage } from "./pages/DownloadsPage";
 import { HomePage } from "./pages/HomePage";
@@ -27,6 +28,7 @@ export default function App() {
           {page === "settings" && <SettingsPage />}
         </main>
       </div>
+      <UpdateDialog />
       <Toasts />
     </div>
   );

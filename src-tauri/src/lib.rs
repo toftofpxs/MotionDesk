@@ -69,6 +69,8 @@ pub fn run() {
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::updater::UpdaterState::default())
         .setup(|app| {
             // libmpv : d'abord dans les ressources de l'installation, puis à côté de l'exécutable.
             if let Ok(res) = app.path().resource_dir() {
@@ -194,27 +196,35 @@ pub fn run() {
             commands::downloads::start_media_download,
             commands::downloads::media_tools_status,
             commands::downloads::update_media_tools,
+            commands::updater::check_update,
+            commands::updater::install_update,
         ])
         .build(tauri::generate_context!())
         .expect("erreur lors de la construction de MotionDesk");
 
     app.run(|app, event| {
         if let RunEvent::Exit = event {
-            // Téléchargements en cours : annulés, fichiers partiels supprimés par leurs tâches.
-            if let Some(d) = app.try_state::<std::sync::Arc<downloads::DownloadManager>>() {
-                d.cancel_all();
-            }
-            // Restaure le bureau : lecteurs et fenêtres détruits, fond statique redessiné.
-            if let Some(engine) = app.try_state::<WallpaperEngine>() {
-                engine.shutdown();
-            }
-            // Icônes masquées par MotionDesk : réaffichées, le bureau redevient normal.
-            if let Some(state) = app.try_state::<AppState>() {
-                if state.icons_hidden_by_app.load(Ordering::Acquire) {
-                    let _ = crate::windows::desktop::set_desktop_icons_visible(true);
-                }
-            }
+            cleanup_before_exit(app);
             log::info!("MotionDesk fermé proprement");
         }
     });
+}
+
+/// Remet le bureau dans son état normal. Appelé à la fermeture, et juste avant l'installation
+/// d'une mise à jour (l'installateur quitte le processus sans passer par `RunEvent::Exit`).
+pub(crate) fn cleanup_before_exit(app: &tauri::AppHandle) {
+    // Téléchargements en cours : annulés, fichiers partiels supprimés par leurs tâches.
+    if let Some(d) = app.try_state::<std::sync::Arc<downloads::DownloadManager>>() {
+        d.cancel_all();
+    }
+    // Restaure le bureau : lecteurs et fenêtres détruits, fond statique redessiné.
+    if let Some(engine) = app.try_state::<WallpaperEngine>() {
+        engine.shutdown();
+    }
+    // Icônes masquées par MotionDesk : réaffichées, le bureau redevient normal.
+    if let Some(state) = app.try_state::<AppState>() {
+        if state.icons_hidden_by_app.load(Ordering::Acquire) {
+            let _ = crate::windows::desktop::set_desktop_icons_visible(true);
+        }
+    }
 }

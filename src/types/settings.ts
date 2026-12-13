@@ -17,6 +17,7 @@ export interface Settings {
   hideDesktopIcons: boolean;
   lockScreen: boolean;
   taskbar: TaskbarMode;
+  autoCheckUpdates: boolean;
   effectiveStorageDir: string;
 }
 
@@ -27,6 +28,7 @@ export interface GeneralPatch {
   /** "" = dossier par défaut. */
   storageDir?: string;
   maxDownloadMb?: number;
+  autoCheckUpdates?: boolean;
 }
 
 export interface AppInfo {

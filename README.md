@@ -27,6 +27,27 @@ cargo test --test media -- --ignored --test-threads=1 --nocapture           # yt
 cargo run --example desktop_spike -- C:\chemin\video.mp4 30                # prototype sans interface
 ```
 
+## Mises à jour (GitHub Releases)
+
+L'application lit `https://github.com/toftofpxs/MotionDesk/releases/latest/download/latest.json`
+au démarrage puis toutes les 6 h (désactivable dans Paramètres › Mises à jour). Si une version plus
+récente existe, elle affiche « Nouvelle mise à jour disponible » ; l'installateur est téléchargé,
+sa signature vérifiée avec la clé publique de `tauri.conf.json`, puis lancé en mode passif
+(le bureau est restauré, l'application se ferme et redémarre).
+
+Clé de signature : `%USERPROFILE%\.tauri\motiondesk.key` (privée, **hors du dépôt, à sauvegarder** :
+sans elle, plus aucune mise à jour ne pourra être publiée pour les installations existantes).
+
+Publier une version :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 0.2.0 -Notes "Correctifs et nouveautés"
+```
+
+Puis créer une release GitHub avec le tag **`v0.2.0`** et y joindre les 3 fichiers de
+`release\v0.2.0\` : `MotionDesk_0.2.0_x64-setup.exe`, son `.sig` et `latest.json`.
+La release doit être publiée (ni brouillon, ni pré-version).
+
 ## Licence des dépendances
 
 La build de libmpv utilisée est sous GPL ; voir la note dans `docs/ARCHITECTURE.md` avant toute distribution.

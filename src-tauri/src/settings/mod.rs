@@ -47,6 +47,8 @@ pub struct Settings {
     pub lock_screen: bool,
     /// Barre des tâches : normale, masquée automatiquement ou transparente.
     pub taskbar: TaskbarMode,
+    /// Rechercher une nouvelle version au démarrage (puis toutes les 6 h).
+    pub auto_check_updates: bool,
 }
 
 /// Bornes acceptées pour la taille maximale d'un téléchargement (Mo).
@@ -72,6 +74,7 @@ impl Default for Settings {
             hide_desktop_icons: false,
             lock_screen: false,
             taskbar: TaskbarMode::Normal,
+            auto_check_updates: true,
         }
     }
 }
