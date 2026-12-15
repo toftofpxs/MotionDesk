@@ -2,6 +2,8 @@
 
 Fonds d'écran vidéo animés pour Windows, rendus nativement par libmpv derrière les icônes du bureau.
 
+[Télécharger MotionDesk pour Windows (installateur .exe)](https://github.com/toftofpxs/MotionDesk/releases/download/v0.2.0/MotionDesk_0.2.0_x64-setup.exe)
+
 État : **phases 1 à 5 terminées** (prototype, moteur, interface et bibliothèque, téléchargements, optimisation et multi-écrans) — voir [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) et [docs/TESTS.md](docs/TESTS.md).
 
 ## Prérequis
@@ -46,7 +48,8 @@ powershell -ExecutionPolicy Bypass -File scripts/release.ps1 -Version 0.2.0 -Not
 
 Puis créer une release GitHub avec le tag **`v0.2.0`** et y joindre les 3 fichiers de
 `release\v0.2.0\` : `MotionDesk_0.2.0_x64-setup.exe`, son `.sig` et `latest.json`.
-La release doit être publiée (ni brouillon, ni pré-version).
+La release doit être publiée (ni brouillon, ni pré-version). À chaque nouvelle version,
+mettre aussi à jour le lien de téléchargement en haut de ce README avec le nom et le tag du nouvel installateur.
 
 ## Licence des dépendances
 

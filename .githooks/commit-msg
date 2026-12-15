@@ -1,0 +1,4 @@
+#!/bin/sh
+
+sed -i '/^[Cc][Oo]-[Aa]uthored-[Bb]y:[[:space:]]*Claude[[:space:]]/d' "$1"
+sed -i '/^[Cc][Oo]-[Aa]uthored-[Bb]y:[[:space:]]*Copilot[[:space:]]/d' "$1"
